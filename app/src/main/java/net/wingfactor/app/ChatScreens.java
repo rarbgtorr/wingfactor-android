@@ -7,7 +7,10 @@ import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -36,6 +39,10 @@ final class ChatScreens {
     private static final int MAX_ATTACHMENT = 25 * 1024 * 1024;
     private static final int MULTILINE = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)
+            .withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter MESSAGE_TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+            .withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter MESSAGE_DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
             .withZone(ZoneId.systemDefault());
     private static final String[] FILTERS = {"All", "Unread", "Waiting", "Closed", "Open"};
     private static final String[] EMOJI = {"🙂", "👍", "🙏", "✅", "🎉", "❤️", "👋", "🙌", "😊", "👌", "⚠️", "📎"};
@@ -72,10 +79,11 @@ final class ChatScreens {
     private LinearLayout roomList;
     private EditText searchInput;
     private EditText composer;
-    private Button attach;
-    private Button send;
+    private LinearLayout attachmentPreview;
+    private TextView attachmentName;
+    private ImageButton send;
     private Button olderButton;
-    private Button record;
+    private ImageButton record;
     private MediaRecorder recorder;
     private java.io.File recordingFile;
     private long recordingStarted;
@@ -84,6 +92,7 @@ final class ChatScreens {
     private String sendNonce;
     private String sendSignature;
     private int filter;
+    private String searchQuery = "";
     private long visibleGeneration = -1;
 
     ChatScreens(MainActivity app) {
@@ -111,11 +120,19 @@ final class ChatScreens {
     void entry() {
         leave();
         app.screen("Support chat", null);
-        app.action(app.body, "Member conversation", true, () -> boot(Api.CHAT_MEMBER));
-        app.action(app.body, "Staff workspace", false, () -> boot(Api.CHAT_STAFF));
+        LinearLayout welcome = app.card(app.body);
+        app.addText(welcome, "WingFactor Support", 27, app.text, true);
+        app.addText(welcome, "Open the private link you received or sign in as a staff member.", 16, app.muted, false);
+        app.action(welcome, "Open member conversation", true, () -> boot(Api.CHAT_MEMBER));
+        app.action(welcome, "Staff sign-in", false, () -> boot(Api.CHAT_STAFF));
     }
 
-    void destroy() { stopRecording(false); realtime.stop(); calls.close(); }
+    void destroy() {
+        NativePush.visible(null);
+        stopRecording(false);
+        realtime.stop();
+        calls.close();
+    }
 
     void leave() {
         NativePush.visible(null);
@@ -132,6 +149,8 @@ final class ChatScreens {
         loading = false;
         failures = 0;
         lane = null;
+        searchQuery = "";
+        filter = 0;
         user = null;
         room = null;
         rooms = java.util.Collections.emptyList();
@@ -258,16 +277,17 @@ final class ChatScreens {
                     if (!rooms.isEmpty()) openRoom(rooms.get(0));
                     else app.notice("This conversation is unavailable.");
                 } else {
-                    for (JSONObject item : rooms) {
-                        if (item.optString("id").equals(target)) {
-                            openRoom(item);
-                            return;
-                        }
-                    }
-                    inbox();
+                    JSONObject selected = rooms.stream().filter(item -> item.optString("id").equals(target))
+                            .findFirst().orElse(null);
+                    if (selected != null) openRoom(selected);
+                    else inbox();
                 }
+                offerNotifications();
             }, this::handleFailure);
-        } else inbox();
+        } else {
+            inbox();
+            offerNotifications();
+        }
     }
 
     private void inbox() {
@@ -276,38 +296,87 @@ final class ChatScreens {
         NativePush.visible(null);
         room = null;
         loading = false;
-        app.screen("Support workspace", this::entry);
+        LinearLayout header = app.screen("Chats", null, null, false);
         visibleGeneration = app.generation();
-        app.addText(app.body, user.optString("name"), 16, app.muted, true);
-        app.action(app.body, "Sign out", false, this::logout);
-        app.action(app.body, "Alerts", false, this::alerts);
-        app.action(app.body, "Change password", false, this::password);
-        if (admin()) {
-            app.action(app.body, "Booked slots dashboard", false, dashboard::open);
-            app.action(app.body, "Start a conversation", true, () -> roomEditor(null));
-            app.action(app.body, "Your team", false, this::team);
-        }
-        app.action(app.body, "Notifications", false, this::notifications);
-        searchInput = app.field(app.body, "Search conversations", InputType.TYPE_CLASS_TEXT, "");
-        searchInput.addTextChangedListener(onChange(this::renderRooms));
-        Button filters = app.action(app.body, FILTERS[filter], false, null);
-        filters.setOnClickListener(view -> app.choose("Show conversations", FILTERS, choice -> {
-            filter = choice;
-            filters.setText(FILTERS[filter]);
+        header.addView(app.icon(R.drawable.ui_bell, "Support alerts", false, this::alerts));
+        if (admin()) header.addView(app.icon(R.drawable.ui_plus, "New conversation", false, () -> roomEditor(null)));
+        header.addView(app.icon(R.drawable.ui_more, "Workspace menu", false, this::workspaceMenu));
+        searchInput = new EditText(app);
+        searchInput.setTextColor(app.text);
+        searchInput.setHintTextColor(app.muted);
+        searchInput.setTextSize(16);
+        searchInput.setSingleLine(true);
+        searchInput.setHint("Search conversations");
+        searchInput.setText(searchQuery);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        searchInput.setBackground(app.shape(app.surface, app.border, 24));
+        searchInput.setPadding(app.dp(14), 0, app.dp(12), 0);
+        var searchIcon = app.getDrawable(R.drawable.ui_search).mutate();
+        searchIcon.setTint(app.muted);
+        searchInput.setCompoundDrawablesRelativeWithIntrinsicBounds(searchIcon, null, null, null);
+        searchInput.setCompoundDrawablePadding(app.dp(8));
+        app.body.addView(searchInput, new LinearLayout.LayoutParams(-1, app.dp(48)));
+        searchInput.addTextChangedListener(onChange(() -> {
+            searchQuery = searchInput.getText().toString();
             renderRooms();
         }));
-        app.action(app.body, "Refresh conversations", false, () -> queue(0));
+        HorizontalScrollView filterScroll = new HorizontalScrollView(app);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout filters = app.horizontal();
+        filterScroll.addView(filters);
+        app.body.addView(filterScroll);
+        for (int index = 0; index < FILTERS.length; index++) {
+            int option = index;
+            Button chip = app.button(FILTERS[index], index == filter, null);
+            chip.setSelected(index == filter);
+            chip.setTextSize(13);
+            var size = new LinearLayout.LayoutParams(-2, -2);
+            size.setMargins(0, app.dp(7), app.dp(5), app.dp(4));
+            filters.addView(chip, size);
+            chip.setOnClickListener(view -> {
+                filter = option;
+                for (int i = 0; i < filters.getChildCount(); i++) {
+                    Button item = (Button) filters.getChildAt(i);
+                    boolean active = i == filter;
+                    item.setSelected(active);
+                    item.setTextColor(active ? app.onAccent : app.accent);
+                    item.setBackground(new android.graphics.drawable.RippleDrawable(
+                            android.content.res.ColorStateList.valueOf(0x2621634F),
+                            app.shape(active ? app.accent : app.surface, active ? 0 : app.border, 24), null));
+                }
+                renderRooms();
+            });
+            chip.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x2621634F),
+                    app.shape(index == filter ? app.accent : app.surface, index == filter ? 0 : app.border, 24), null));
+        }
+        if (filter >= 3) filterScroll.post(() -> filterScroll.scrollTo(filters.getWidth(), 0));
+        if (admin()) app.bottomNav(false, () -> {}, dashboard::open);
         roomList = app.vertical();
         app.body.addView(roomList);
         renderRooms();
         queue(0);
     }
 
+    private void workspaceMenu() {
+        if (admin()) {
+            String[] labels = {"Device notifications", "Your team", "Refresh chats", "Change password", "Sign out"};
+            Runnable[] actions = {this::notifications, this::team, () -> queue(0), this::password, this::logout};
+            app.choose("Workspace", labels, choice -> actions[choice].run());
+        } else {
+            String[] labels = {"Device notifications", "Refresh chats", "Change password", "Sign out"};
+            Runnable[] actions = {this::notifications, () -> queue(0), this::password, this::logout};
+            app.choose("Workspace", labels, choice -> actions[choice].run());
+        }
+    }
+
     private void renderRooms() {
         if (roomList == null) return;
         roomList.removeAllViews();
         String query = value(searchInput).toLowerCase(Locale.ROOT);
-        for (JSONObject item : rooms) {
+        List<JSONObject> sorted = new ArrayList<>(rooms);
+        sorted.sort((first, second) -> Long.compare(lastRoomActivity(second), lastRoomActivity(first)));
+        for (JSONObject item : sorted) {
             boolean closed = item.optString("status").equals("closed");
             if (filter == 3 ? !closed : closed) continue;
             if (filter == 0 && item.optInt("unread") == 0 && string(item, "waitingSince").isEmpty()) continue;
@@ -316,11 +385,64 @@ final class ChatScreens {
             String contact = string(item.optJSONObject("private"), "contact");
             String name = name(item);
             if (!(name + " " + item.optString("code") + " " + contact).toLowerCase(Locale.ROOT).contains(query)) continue;
-            String suffix = item.optInt("unread") > 0 ? " · " + item.optInt("unread") + " unread" : "";
-            if (item.optBoolean("notificationsMuted")) suffix += " · Muted";
-            app.action(roomList, name + suffix, false, () -> openRoom(item));
+            addRoomRow(item, name, closed);
         }
-        if (roomList.getChildCount() == 0) app.addText(roomList, "No conversations in this view.", 15, app.muted, false);
+        if (roomList.getChildCount() == 0) {
+            app.addText(roomList, "No chats in this view.", 16, app.muted, false);
+        }
+    }
+
+    private long lastRoomActivity(JSONObject item) {
+        JSONObject last = item.optJSONObject("last");
+        return last == null ? item.optLong("created_at") : last.optLong("created_at", item.optLong("created_at"));
+    }
+
+    private void addRoomRow(JSONObject item, String title, boolean closed) {
+        LinearLayout row = app.horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(app.dp(12), app.dp(10), app.dp(12), app.dp(10));
+        row.setMinimumHeight(app.dp(76));
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x2621634F), app.shape(app.surface, 0, 14), null));
+        var rowSize = new LinearLayout.LayoutParams(-1, -2);
+        rowSize.bottomMargin = app.dp(5);
+        roomList.addView(row, rowSize);
+        row.addView(app.avatar(title), new LinearLayout.LayoutParams(app.dp(44), app.dp(44)));
+        LinearLayout detail = app.vertical();
+        detail.setPadding(app.dp(11), 0, app.dp(8), 0);
+        row.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView name = app.text(title, 16, app.text, true);
+        name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        detail.addView(name);
+        JSONObject last = item.optJSONObject("last");
+        String preview = string(last, "body");
+        if (preview.trim().isEmpty()) preview = last == null ? "No messages yet" : "Attachment";
+        TextView message = app.text(preview, 14, app.muted, false);
+        message.setMaxLines(1);
+        message.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        detail.addView(message);
+        String state = closed ? "Closed" : !string(item, "waitingSince").isEmpty() ? "Awaiting reply" : "";
+        if (item.optBoolean("notificationsMuted")) state = state.isEmpty() ? "Muted" : state + " · Muted";
+        if (!state.isEmpty()) detail.addView(app.text(state, 12, app.gold, true));
+        LinearLayout meta = app.vertical();
+        meta.setGravity(Gravity.END);
+        row.addView(meta);
+        long timestamp = lastRoomActivity(item);
+        if (timestamp > 0) meta.addView(app.text(TIME.format(Instant.ofEpochMilli(timestamp)), 11, app.muted, false));
+        int unread = item.optInt("unread");
+        if (unread > 0) {
+            TextView count = app.text(unread > 99 ? "99+" : Integer.toString(unread), 12, app.onAccent, true);
+            count.setContentDescription(unread + " unread messages");
+            count.setGravity(Gravity.CENTER);
+            count.setMinWidth(app.dp(23));
+            count.setMinHeight(app.dp(23));
+            count.setPadding(app.dp(4), 0, app.dp(4), 0);
+            count.setBackground(app.shape(app.accent, 0, 14));
+            meta.addView(count);
+        }
+        row.setFocusable(true);
+        row.setOnClickListener(view -> openRoom(item));
     }
 
     private void openRoom(JSONObject item) {
@@ -338,69 +460,132 @@ final class ChatScreens {
         sendNonce = null;
         sendSignature = null;
         boolean closed = item.optString("status").equals("closed");
-        app.screen(member() ? "WingFactor Support" : name(item), member() ? this::entry : this::inbox);
+        String title = member() ? "WingFactor Support" : name(item);
+        LinearLayout header = app.screen(title, member() ? null : this::inbox,
+                member() ? app.logo() : app.avatar(title), true);
         visibleGeneration = app.generation();
-        if (member()) {
-            app.action(app.body, "Sign out", false, this::logout);
-            app.action(app.body, "Notifications", false, this::notifications);
+        if (!closed) {
+            header.addView(app.icon(R.drawable.ui_phone, "Voice call", false, () -> startCall(item, false)));
+            header.addView(app.icon(R.drawable.ui_video, "Video call", false, () -> startCall(item, true)));
         }
-        if (admin()) app.action(app.body, "Conversation settings", false, this::roomSettings);
-        if (!member()) {
-            JSONObject details = item.optJSONObject(admin() ? "private" : "client");
-            String notes = string(details, "notes");
-            if (!notes.trim().isEmpty()) app.addText(app.body, notes, 14, app.muted, false);
+        header.addView(app.icon(R.drawable.ui_more, "Chat menu", false, this::chatMenu));
+        if (closed) {
+            TextView closedLabel = app.text("This conversation is closed.", 14, app.muted, true);
+            closedLabel.setGravity(Gravity.CENTER);
+            closedLabel.setPadding(0, app.dp(12), 0, app.dp(12));
+            app.footer(closedLabel);
         }
-        if (closed) app.addText(app.body, "This conversation is closed.", 15, app.muted, true);
-        olderButton = app.action(app.body, "Load earlier messages", false, this::loadOlder);
+        olderButton = app.button("Load earlier messages", false, this::loadOlder);
+        var olderSize = new LinearLayout.LayoutParams(-2, -2);
+        olderSize.gravity = Gravity.CENTER_HORIZONTAL;
+        app.body.addView(olderButton, olderSize);
         olderButton.setVisibility(View.GONE);
         messages = app.vertical();
         app.body.addView(messages);
         typingText = null;
-        if (!closed) {
-            app.action(app.body, "Call", false, () -> app.choose("Call type", new String[]{"Voice call", "Video call"},
-                    selected -> {
-                        if (recorder != null) app.notice("Finish the voice note before calling.");
-                        else calls.start(item.optString("id"), selected == 1);
-                    }));
-            compose();
-        }
+        if (!closed) compose();
         activity(true, false);
         queue(0);
     }
 
+    private void startCall(JSONObject item, boolean video) {
+        if (recorder != null) app.notice("Finish the voice note before calling.");
+        else calls.start(item.optString("id"), video);
+    }
+
+    private void chatMenu() {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (admin()) {
+            labels.add("Conversation settings");
+            actions.add(this::roomSettings);
+        }
+        String notes = member() ? "" : string(room.optJSONObject(admin() ? "private" : "client"), "notes");
+        if (!notes.trim().isEmpty()) {
+            labels.add("Support notes");
+            actions.add(() -> new AlertDialog.Builder(app).setTitle("Support notes").setMessage(notes)
+                    .setPositiveButton("Done", null).show());
+        }
+        labels.add("Device notifications");
+        actions.add(this::notifications);
+        if (member()) {
+            labels.add("Sign out");
+            actions.add(this::logout);
+        }
+        app.choose("Chat menu", labels.toArray(new String[0]), choice -> actions.get(choice).run());
+    }
+
     private void compose() {
         LinearLayout footer = app.vertical();
-        footer.setPadding(app.dp(12), app.dp(5), app.dp(12), app.dp(8));
-        footer.setBackgroundColor(app.surface);
-        typingText = app.addText(footer, "", 13, app.muted, false);
+        footer.setPadding(app.dp(7), app.dp(4), app.dp(7), app.dp(7));
+        footer.setBackgroundColor(app.chatBackground);
+        typingText = app.addText(footer, "", 13, app.accent, false);
+        typingText.setPadding(app.dp(11), 0, 0, app.dp(5));
+        typingText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         typingText.setVisibility(View.GONE);
-        composer = app.field(footer, "Message", MULTILINE, "");
-        composer.setMaxLines(3);
+        attachmentPreview = app.horizontal();
+        attachmentPreview.setGravity(Gravity.CENTER_VERTICAL);
+        attachmentPreview.setBackground(app.shape(app.surface, 0, 16));
+        attachmentPreview.setPadding(app.dp(12), 0, 0, 0);
+        attachmentName = app.text("", 14, app.text, false);
+        attachmentName.setMaxLines(2);
+        attachmentName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        attachmentPreview.addView(attachmentName, new LinearLayout.LayoutParams(0, -2, 1));
+        attachmentPreview.addView(app.icon(R.drawable.ui_close, "Remove attachment", false, () -> {
+            if (send.isEnabled()) setAttachment(null);
+        }));
+        var previewSize = new LinearLayout.LayoutParams(-1, -2);
+        previewSize.bottomMargin = app.dp(5);
+        footer.addView(attachmentPreview, previewSize);
+        attachmentPreview.setVisibility(View.GONE);
+
         LinearLayout bar = app.horizontal();
+        bar.setGravity(Gravity.BOTTOM);
         footer.addView(bar);
-        attach = app.button("Attach", false, () -> {
-            if (send != null && !send.isEnabled()) return;
-            app.choose("Attach a file", new String[]{"Choose from device", "Take a photo", "Remove attachment"}, choice -> {
-                if (choice == 2) setAttachment(null);
-                else if (choice == 1) app.capture(photo -> {
+        LinearLayout field = app.horizontal();
+        field.setGravity(Gravity.BOTTOM);
+        field.setBackground(app.shape(app.surface, 0, 26));
+        var fieldSize = new LinearLayout.LayoutParams(0, -2, 1);
+        fieldSize.rightMargin = app.dp(5);
+        bar.addView(field, fieldSize);
+        field.addView(app.icon(R.drawable.ui_smile, "Choose emoji", false, this::emojiPicker));
+        composer = new EditText(app);
+        composer.setTextSize(16);
+        composer.setTextColor(app.text);
+        composer.setHintTextColor(app.muted);
+        composer.setHint("Message");
+        composer.setInputType(MULTILINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        composer.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(10_000)});
+        composer.setMaxLines(4);
+        composer.setMinHeight(app.dp(48));
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(0, app.dp(8), 0, app.dp(8));
+        composer.setBackground(null);
+        field.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
+        field.addView(app.icon(R.drawable.ui_clip, "Attach a file", false, () -> {
+            if (send.isEnabled()) {
+                app.pick(new String[]{"*/*"}, 1, MAX_ATTACHMENT, result -> setAttachment(result.get(0)));
+            }
+        }));
+        field.addView(app.icon(R.drawable.ui_camera, "Take a photo", false, () -> {
+            if (send.isEnabled() && recorder == null) {
+                app.capture(photo -> {
                     setAttachment(photo);
                     send();
                 });
-                else app.pick(new String[]{"*/*"}, 1, MAX_ATTACHMENT, result -> setAttachment(result.get(0)));
-            });
-        });
-        bar.addView(attach, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(app.button("Emoji", false, () -> app.choose("Emoji", EMOJI, choice -> composer.getText().insert(
-                Math.max(0, composer.getSelectionStart()), EMOJI[choice]))), new LinearLayout.LayoutParams(0, -2, 1));
-        record = app.button("Voice note", false, () -> {
+            }
+        }));
+        record = app.icon(R.drawable.ui_mic, "Record a voice note", true, () -> {
             if (recorder != null) stopRecording(true);
             else if (calls.active()) app.notice("Finish the call before recording.");
             else app.mediaPermission(false, this::startRecording, () -> app.notice("Allow microphone access to record."));
         });
-        bar.addView(record, new LinearLayout.LayoutParams(0, -2, 1));
-        send = app.button("Send", true, this::send);
-        bar.addView(send, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(record);
+        send = app.icon(R.drawable.ui_send, "Send message", true, this::send);
+        bar.addView(send);
+        updateComposer();
         composer.addTextChangedListener(onChange(() -> {
+            updateComposer();
             if (value(composer).isEmpty()) return;
             long now = android.os.SystemClock.elapsedRealtime();
             if (!typing || now - lastTypingSent > 5_000) {
@@ -412,6 +597,41 @@ final class ChatScreens {
             app.handler.postDelayed(typingTimer, 3_000);
         }));
         app.footer(footer);
+    }
+
+    private void emojiPicker() {
+        android.widget.GridLayout grid = new android.widget.GridLayout(app);
+        grid.setColumnCount(4);
+        grid.setPadding(app.dp(12), app.dp(5), app.dp(12), app.dp(8));
+        AlertDialog picker = new AlertDialog.Builder(app).setTitle("Choose emoji")
+                .setView(grid).setNegativeButton("Cancel", null).create();
+        for (String emoji : EMOJI) {
+            Button button = app.button(emoji, false, () -> {
+                int start = Math.max(0, composer.getSelectionStart());
+                int end = Math.max(0, composer.getSelectionEnd());
+                composer.getText().replace(Math.min(start, end), Math.max(start, end), emoji);
+                picker.dismiss();
+            });
+            button.setTextSize(23);
+            var width = new android.widget.GridLayout.LayoutParams(
+                    android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
+                    android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f));
+            width.width = 0;
+            width.setMargins(app.dp(3), app.dp(3), app.dp(3), app.dp(3));
+            grid.addView(button, width);
+        }
+        picker.show();
+    }
+
+    private void updateComposer() {
+        boolean recording = recorder != null;
+        boolean canSend = !recording && (attachment != null || !value(composer).isEmpty());
+        send.setVisibility(canSend ? View.VISIBLE : View.GONE);
+        record.setVisibility(canSend ? View.GONE : View.VISIBLE);
+        record.setImageResource(recording ? R.drawable.ui_stop : R.drawable.ui_mic);
+        String label = recording ? "Stop voice recording" : "Record a voice note";
+        record.setContentDescription(label);
+        record.setTooltipText(label);
     }
 
     private void startRecording() {
@@ -430,7 +650,7 @@ final class ChatScreens {
             recorder.prepare();
             recorder.start();
             recordingStarted = android.os.SystemClock.elapsedRealtime();
-            record.setText("Stop");
+            updateComposer();
             app.notice("Recording voice note…");
         } catch (Exception unavailable) {
             stopRecording(false);
@@ -450,7 +670,7 @@ final class ChatScreens {
                 if (android.os.SystemClock.elapsedRealtime() - recordingStarted < 1000) keep = false;
             } finally { active.release(); }
         }
-        if (record != null) record.setText("Voice note");
+        if (record != null) updateComposer();
         if (!keep || recording == null) {
             if (recording != null) recording.delete();
             if (keep) app.notice("The voice note was empty.");
@@ -470,7 +690,9 @@ final class ChatScreens {
         attachment = file;
         uploadedId = null;
         sendSignature = null;
-        attach.setText(file == null ? "Attach" : file.name);
+        attachmentName.setText(file == null ? "" : file.name);
+        attachmentPreview.setVisibility(file == null ? View.GONE : View.VISIBLE);
+        updateComposer();
     }
 
     private void send() {
@@ -604,13 +826,21 @@ final class ChatScreens {
         int beforeHeight = app.body.getHeight();
         int beforeScroll = app.scroll.getScrollY();
         messages.removeAllViews();
-        String previous = "";
+        String previousSender = "";
+        String previousDay = "";
         for (JSONObject row : combined.values()) {
-            String sender = row.optString("sender");
-            messageBubble(row, !sender.equals(previous));
-            previous = sender;
+            String sender = row.optString("sender_id", row.optString("sender"));
+            long created = row.optLong("created_at");
+            String day = created > 0 ? MESSAGE_DAY.format(Instant.ofEpochMilli(created)) : "";
+            if (!day.equals(previousDay) && !day.isEmpty()) dayDivider(day);
+            messageBubble(row, !sender.equals(previousSender) || !day.equals(previousDay));
+            previousSender = sender;
+            previousDay = day;
         }
-        if (latest && (first || nearEnd)) app.scroll.post(() -> app.scroll.fullScroll(View.FOCUS_DOWN));
+        if (latest && (first || nearEnd)) {
+            var currentScroll = app.scroll;
+            currentScroll.post(() -> currentScroll.scrollTo(0, currentScroll.getChildAt(0).getHeight()));
+        }
         if (!latest) app.scroll.post(() -> app.scroll.scrollTo(0, beforeScroll + app.body.getHeight() - beforeHeight));
     }
 
@@ -625,14 +855,43 @@ final class ChatScreens {
                 data -> renderMessages(data, false), this::handleFailure);
     }
 
+    private void dayDivider(String day) {
+        TextView label = app.text(day, 12, app.muted, true);
+        label.setPadding(app.dp(10), app.dp(4), app.dp(10), app.dp(4));
+        label.setBackground(app.shape(app.surface, 0, 10));
+        var size = new LinearLayout.LayoutParams(-2, -2);
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.setMargins(0, app.dp(8), 0, app.dp(6));
+        messages.addView(label, size);
+    }
+
     private void messageBubble(JSONObject row, boolean showSender) {
-        LinearLayout bubble = app.card(messages);
-        String sender = row.optBoolean("own") ? "You" : row.optString("sender", "WingFactor Support");
-        if (showSender) app.addText(bubble, sender, 14, app.accent, true);
+        boolean own = row.optBoolean("own");
+        if ("system".equals(row.optString("sender_role"))) {
+            String systemText = string(row, "body");
+            if (!systemText.trim().isEmpty()) dayDivider(systemText);
+            return;
+        }
+        LinearLayout bubble = app.vertical();
+        bubble.setPadding(app.dp(10), app.dp(5), app.dp(10), app.dp(5));
+        var background = app.shape(own ? app.outgoing : app.surface, 0, 12);
+        float normal = app.dp(12);
+        float corner = app.dp(4);
+        background.setCornerRadii(new float[]{showSender && !own ? corner : normal, showSender && !own ? corner : normal,
+                showSender && own ? corner : normal, showSender && own ? corner : normal, normal, normal, normal, normal});
+        bubble.setBackground(background);
+        var size = new LinearLayout.LayoutParams(-2, -2);
+        size.gravity = own ? Gravity.END : Gravity.START;
+        int inset = app.dp(38);
+        size.setMargins(own ? inset : 0, app.dp(showSender ? 7 : 2), own ? 0 : inset, 0);
+        messages.addView(bubble, size);
+        String sender = row.optString("sender", "WingFactor Support");
+        if (showSender && !own) app.addText(bubble, sender, 13, app.accent, true);
         boolean deleted = row.optLong("deleted_at") > 0 || !string(row, "deleted_at").isEmpty();
         String body = deleted ? (row.optBoolean("deleted_by_me") ? "You deleted this message" : "This message was deleted")
                 : string(row, "body");
-        TextView value = app.addText(bubble, body, 16, app.text, false);
+        TextView value = app.text(body, 16, deleted ? app.muted : app.text, false);
+        if (!body.isEmpty()) bubble.addView(value);
         if (!deleted) {
             View.OnLongClickListener options = view -> {
                 messageOptions(row, body);
@@ -653,14 +912,18 @@ final class ChatScreens {
             }
         }
         long created = row.optLong("created_at");
-        String time = created > 0 ? TIME.format(Instant.ofEpochMilli(created)) : "";
-        String receipt = switch (row.optString("delivery")) {
-            case "read" -> " · ✓✓ Read";
-            case "delivered" -> " · ✓✓ Delivered";
-            case "sent" -> " · ✓ Sent";
+        String time = created > 0 ? MESSAGE_TIME.format(Instant.ofEpochMilli(created)) : "";
+        String delivery = own ? row.optString("delivery") : "";
+        String receiptMark = switch (delivery) {
+            case "read", "delivered" -> "  ✓✓";
+            case "sent" -> "  ✓";
             default -> "";
         };
-        app.addText(bubble, time + receipt, 12, row.optString("delivery").equals("read") ? app.accent : app.muted, false);
+        TextView metadata = app.text(time + receiptMark, 11, "read".equals(delivery) ? app.receipt : app.muted, false);
+        metadata.setGravity(Gravity.END);
+        metadata.setPadding(0, app.dp(2), 0, 0);
+        if (!receiptMark.isEmpty()) metadata.setContentDescription(time + ", " + delivery);
+        bubble.addView(metadata, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void messageOptions(JSONObject message, String body) {
@@ -741,9 +1004,64 @@ final class ChatScreens {
         });
     }
 
+    private void offerNotifications() {
+        if (!app.foreground() || !NativePush.configured(app) || NativePush.registered(app.vault)) return;
+        var preferences = app.getPreferences(android.content.Context.MODE_PRIVATE);
+        if (preferences.getBoolean("notificationsOffered", false)) return;
+        preferences.edit().putBoolean("notificationsOffered", true).apply();
+        new AlertDialog.Builder(app).setTitle("Get support alerts")
+                .setMessage("Allow device notifications for new messages and incoming calls when WingFactor is closed.")
+                .setNegativeButton("Later", null).setPositiveButton("Enable", (dialog, choice) -> enableNotifications())
+                .show();
+    }
+
     private void notifications() {
-        app.notificationPermission(() -> NativePush.register(app, lane,
-                () -> app.toast("Notifications enabled."), app::problem));
+        if (!NativePush.configured(app)) {
+            app.notice("This build has no Firebase notification configuration.");
+            return;
+        }
+        if (!NativePush.allowed(app) || !NativePush.registered(app.vault)) {
+            app.choose("Device notifications", new String[]{"Enable notifications", "Android notification settings"},
+                    choice -> {
+                        if (choice == 0) enableNotifications();
+                        else openNotificationSettings();
+                    });
+            return;
+        }
+        app.choose("Device notifications", new String[]{"Send a test alert", "Android notification settings"}, choice -> {
+            if (choice == 1) {
+                openNotificationSettings();
+                return;
+            }
+            long screen = app.generation();
+            app.notice("Sending test alert…");
+            NativePush.test(app, lane, () -> {
+                if (screen == app.generation()) app.notice("Test alert queued. Check the Android notification shade.");
+            }, failure -> {
+                if (screen == app.generation()) app.problem(failure);
+            });
+        });
+    }
+
+    private void enableNotifications() {
+        long screen = app.generation();
+        app.notificationPermission(() -> {
+            if (screen != app.generation()) return;
+            app.notice("Registering this device…");
+            NativePush.register(app, lane, () -> {
+                if (screen != app.generation()) return;
+                app.notice("");
+                app.toast("Notifications enabled.");
+            }, failure -> {
+                if (screen == app.generation()) app.problem(failure);
+            });
+        });
+    }
+
+    private void openNotificationSettings() {
+        Intent settings = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.getPackageName());
+        app.startActivity(settings);
     }
 
     private void password() {

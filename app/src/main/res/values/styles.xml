@@ -2,8 +2,8 @@
     <string name="app_name">WingFactor</string>
     <style name="Theme.WingFactor" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#315DD7</item>
+        <item name="android:colorAccent">#21634F</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowBackground">#F4F6FC</item>
+        <item name="android:windowBackground">#F7F8F4</item>
     </style>
 </resources>

@@ -1,7 +1,7 @@
 // Optional FCM delivery for the existing WingFactor support notification queue.
 const tokenUrl = 'https://oauth2.googleapis.com/token';
 const scope = 'https://www.googleapis.com/auth/firebase.messaging';
-const kinds = new Set(['message', 'reply', 'assigned', 'reminder', 'escalation', 'call']);
+const kinds = new Set(['message', 'reply', 'assigned', 'reminder', 'escalation', 'call', 'test']);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const bytes = new TextEncoder();
 
@@ -19,11 +19,13 @@ function base64url(value) {
 
 export function messageFor(device, job, now = Date.now()) {
   const until = Math.min(Number(job.expires_at), now + 300_000);
-  if (!kinds.has(job.kind) || !/^[\w-]{10,100}$/.test(job.room_id ?? '') || until <= now) return null;
+  const test = job.kind === 'test';
+  if (!kinds.has(job.kind) || (!test && !/^[\w-]{10,100}$/.test(job.room_id ?? ''))
+      || !Number.isFinite(until) || until <= now) return null;
   return {
     message: {
       token: device.token,
-      data: { 'push.binding': device.binding, kind: job.kind, room: job.room_id, expiresAt: String(until) },
+      data: { 'push.binding': device.binding, kind: job.kind, room: test ? '' : job.room_id, expiresAt: String(until) },
       android: { priority: 'high', ttl: Math.max(1, Math.ceil((until - now) / 1000)) + 's' }
     }
   };

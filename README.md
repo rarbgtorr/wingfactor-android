@@ -6,7 +6,7 @@ Native Android app for WingFactor support chat. It uses the same accounts, membe
 - **Teammates** sign in to see assigned conversations, member names and staff notes.
 - **Admins** manage conversations and teammates, review alerts, mute individual chats and see interview and certification slot totals from the admin dashboard.
 
-Chat includes live messages, delivery and read receipts, typing indicators, document and gallery uploads, camera, voice notes, message copying, deletion and voice and video calls. The booking dashboard is read-only.
+Chat includes live messages, delivery and read receipts, typing indicators, document and gallery uploads, camera, voice notes, message copying, deletion and voice and video calls. Staff use the Chats inbox, and administrators switch to the read-only booking dashboard from the bottom bar. The app follows the Android light or dark setting.
 
 ## Booking totals
 
@@ -27,15 +27,16 @@ Install `app/build/outputs/apk/debug/app-debug.apk` for testing. The release bun
 
 1. Register the Android app ID `net.wingfactor.app` in your Firebase project and place its Android client configuration at `app/google-services.json`.
 2. Enable the Firebase Cloud Messaging HTTP v1 API. In the support Supabase project, set the Edge Function secret `WINGFACTOR_FIREBASE_SERVICE_ACCOUNT` to a credential scoped to send FCM messages in that Firebase project. Store the service account only in the server secret.
-3. Build the APK with the Firebase configuration. Sign in, open **Notifications** and allow Android notifications on each test phone.
+3. Build the APK with the Firebase configuration. For the `testing` branch workflow, set the repository Actions secret `WINGFACTOR_FIREBASE_ANDROID_CONFIG` to the contents of the Android client JSON. The resulting debug APK is available in the **wingfactor-debug** workflow artifact.
+4. Sign in and enable notifications when prompted, or open **Device notifications** from the chat or workspace menu. Use **Send a test alert** to check device delivery once the matching backend integration is deployed. Then send a message and place a call from a second account with the test phone locked and the app dismissed from Recents.
 
-A build without Firebase configuration can use the chat and foreground calls. Device delivery uses data-only FCM, checks the active session binding and omits names and message bodies from lock-screen alerts. Existing server rules continue to control per-chat mute, access revocation, unanswered-message reminders and escalations.
+Firebase must be configured in both the APK and the support backend for Android device delivery. Android notification permission and the relevant channels must be enabled. When the app is dismissed from Recents, FCM can deliver without the activity running. Android Settings → Force stop prevents background delivery until the app is reopened. Device delivery uses data-only FCM, checks the active session binding and omits names and message bodies from lock-screen alerts. Existing server rules continue to control per-chat mute, access revocation, unanswered-message reminders and escalations.
 
 ### Backend
 
 The two read-only counts endpoints live in `backend/mobile-counts` and `backend/certification-counts`. Bundle each entry point with `backend/counts-common.mjs` and deploy to its matching Supabase project. The existing support session cookie is the authentication credential, so the endpoints validate it in their own handlers.
 
-The Wingchat API and the scheduled Wingchat worker both dispatch support push jobs. To prepare either deployed function's source with the Android adapter, run `node backend/native-push/integrate.mjs <current-function-source> <deployment-bundle>`. Publish the output with the same function slug, settings and worker schedule. Keep the service account and signing key out of Git.
+The Wingchat API and the scheduled Wingchat worker both dispatch support push jobs. To prepare either deployed function's source with the Android adapter, run `node backend/native-push/integrate.mjs <current-function-source> <deployment-bundle>`. Use a clean copy of each function’s upstream source as input. Deploy the output with the intended function slug and existing worker schedule. The Android device test endpoint targets only the requesting session’s registered device. Keep the service account and signing key out of Git.
 
 ## Release checks
 

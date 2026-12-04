@@ -24,6 +24,15 @@ test('FCM carries only routing data with bounded expiry', () => {
   assert.equal(messageFor(device, { ...job, kind: 'other' }, 1000), null);
 });
 
+test('test alerts have no conversation routing or personal data', () => {
+  const test = { kind: 'test', room_id: null, expires_at: 61_000 };
+  assert.deepEqual(messageFor(device, test, 1000).message.data,
+    { 'push.binding': binding, kind: 'test', room: '', expiresAt: '61000' });
+  assert.equal(messageFor(device, test, 61_000), null);
+  assert.equal(messageFor(device, { ...test, kind: 'reply' }, 1000), null);
+  assert.equal(messageFor(device, { ...test, expires_at: undefined }, 1000), null);
+});
+
 test('FCM sender caches scoped OAuth credentials and prunes an unregistered device', async () => {
   const { privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },

@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.WingFactor" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#ACC1FF</item>
-        <item name="android:windowBackground">#101725</item>
+        <item name="android:colorAccent">#92D5B9</item>
+        <item name="android:windowBackground">#11201D</item>
     </style>
 </resources>

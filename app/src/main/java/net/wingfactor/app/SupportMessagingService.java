@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
+import android.net.Uri;
 
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -25,12 +26,13 @@ public final class SupportMessagingService extends FirebaseMessagingService {
         Map<String, String> data = message.getData();
         SessionVault vault = new SessionVault(this);
         String binding = data.get(NativePush.BINDING);
-        if (binding == null || binding.isEmpty() || !binding.equals(vault.get(NativePush.BINDING))) return;
+        if (!NativePush.accepts(vault, binding)) return;
         String kind = data.getOrDefault("kind", "");
         String room = data.getOrDefault(NativePush.ROOM, "");
-        if (!room.matches("[A-Za-z0-9_-]{10,100}")) return;
+        boolean test = "test".equals(kind);
+        if (!test && !room.matches("[A-Za-z0-9_-]{10,100}")) return;
         boolean call = "call".equals(kind);
-        if (!call && NativePush.viewing(room)) return;
+        if (!call && !test && NativePush.viewing(room)) return;
 
         long expires;
         try {
@@ -45,32 +47,35 @@ public final class SupportMessagingService extends FirebaseMessagingService {
         if (!manager.areNotificationsEnabled()) return;
         createChannels(manager);
         String title = switch (kind) {
+            case "test" -> "WingFactor notifications are working";
             case "call" -> "Incoming WingFactor call";
             case "assigned" -> "Conversation assigned";
             case "reminder", "escalation" -> "Support conversation needs a reply";
             default -> "New WingFactor message";
         };
+        String tag = test ? "test" : (call ? "call:" : "room:") + room;
         Intent open = new Intent(this, MainActivity.class)
                 .setAction(NativePush.OPEN)
+                .setData(Uri.fromParts("wingfactor-notification", tag, null))
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(NativePush.BINDING, binding)
                 .putExtra(NativePush.ROOM, room);
-        String tag = (call ? "call:" : "room:") + room;
-        PendingIntent tap = PendingIntent.getActivity(this, tag.hashCode(), open,
+        PendingIntent tap = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder alert = new Notification.Builder(this, call ? CALLS : MESSAGES)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
-                .setContentText(call ? "Tap to view the call" : "Open WingFactor to view the conversation")
+                .setContentText(test ? "This device can receive support alerts."
+                        : call ? "Tap to view the call" : "Open WingFactor to view the conversation")
                 .setContentIntent(tap)
                 .setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(call ? Notification.CATEGORY_CALL : Notification.CATEGORY_MESSAGE);
         if (call) alert.setTimeoutAfter(remaining);
-        manager.notify(tag, 1, alert.build());
+        if (NativePush.accepts(vault, binding)) manager.notify(tag, 1, alert.build());
     }
 
-    private void createChannels(NotificationManager manager) {
+    static void createChannels(NotificationManager manager) {
         manager.createNotificationChannel(new NotificationChannel(MESSAGES, "Support chat",
                 NotificationManager.IMPORTANCE_DEFAULT));
         NotificationChannel calls = new NotificationChannel(CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH);

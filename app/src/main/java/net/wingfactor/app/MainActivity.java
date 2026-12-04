@@ -23,6 +23,8 @@ import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -47,6 +49,7 @@ public final class MainActivity extends Activity {
     SessionVault vault;
     ChatScreens chat;
     int background, surface, text, muted, accent, onAccent, border;
+    int chatBackground, outgoing, selected, gold, receipt;
     LinearLayout body;
     ScrollView scroll;
     private LinearLayout root;
@@ -73,17 +76,35 @@ public final class MainActivity extends Activity {
         }
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        background = Color.parseColor(dark ? "#101725" : "#F4F6FC");
-        surface = Color.parseColor(dark ? "#1B263B" : "#FFFFFF");
-        text = Color.parseColor(dark ? "#F1F5FF" : "#162446");
-        muted = Color.parseColor(dark ? "#B0BDD6" : "#475878");
-        accent = Color.parseColor(dark ? "#ACC1FF" : "#2349B8");
-        onAccent = Color.parseColor(dark ? "#14213F" : "#FFFFFF");
-        border = Color.parseColor(dark ? "#34445F" : "#D9E1F2");
+        background = Color.parseColor(dark ? "#11201D" : "#F7F8F4");
+        surface = Color.parseColor(dark ? "#1C302A" : "#FFFFFF");
+        text = Color.parseColor(dark ? "#ECF4EE" : "#162F28");
+        muted = Color.parseColor(dark ? "#B4C8BE" : "#50675D");
+        accent = Color.parseColor(dark ? "#92D5B9" : "#21634F");
+        onAccent = Color.parseColor(dark ? "#122F2C" : "#FFFFFF");
+        border = Color.parseColor(dark ? "#365047" : "#DCE7DE");
+        chatBackground = Color.parseColor(dark ? "#101D19" : "#EAE6DF");
+        outgoing = Color.parseColor(dark ? "#244C3D" : "#DDEEE0");
+        selected = Color.parseColor(dark ? "#2B493E" : "#E5EFE7");
+        gold = Color.parseColor(dark ? "#E6AE72" : "#845222");
+        receipt = Color.parseColor(dark ? "#8CCDF0" : "#11628A");
+        if (android.os.Build.VERSION.SDK_INT >= 30) configureBars(dark);
+        else getWindow().getDecorView().setSystemUiVisibility(dark ? 0
+                : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         vault = new SessionVault(this);
         api = new Api(vault);
         chat = new ChatScreens(this);
         if (!openLink(getIntent()) && !openNotification(getIntent())) chat.restore();
+    }
+
+    @android.annotation.TargetApi(30)
+    private void configureBars(boolean dark) {
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().getInsetsController().setSystemBarsAppearance(
+                dark ? 0 : android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -136,6 +157,10 @@ public final class MainActivity extends Activity {
     }
 
     void screen(String title, Runnable back) {
+        screen(title, back, null, false);
+    }
+
+    LinearLayout screen(String title, Runnable back, View avatar, boolean conversation) {
         generation++;
         this.goBack = back;
         LinearLayout container = new LinearLayout(this);
@@ -147,22 +172,31 @@ public final class MainActivity extends Activity {
                 var safe = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            } else {
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             }
             return insets;
         });
         LinearLayout header = horizontal();
-        header.setPadding(dp(16), dp(9), dp(16), dp(9));
+        header.setPadding(dp(8), dp(5), dp(8), dp(5));
         header.setGravity(Gravity.CENTER_VERTICAL);
-        if (back != null) {
-            Button backButton = button("‹  Back", false, back);
-            header.addView(backButton);
+        header.setBackgroundColor(surface);
+        if (back != null) header.addView(icon(R.drawable.ui_back, "Back", false, back));
+        else header.setPadding(dp(16), dp(5), dp(8), dp(5));
+        if (avatar != null) {
+            LinearLayout.LayoutParams avatarSize = new LinearLayout.LayoutParams(dp(36), dp(36));
+            avatarSize.rightMargin = dp(9);
+            header.addView(avatar, avatarSize);
+        } else if (back == null) {
+            LinearLayout.LayoutParams logoSize = new LinearLayout.LayoutParams(dp(38), dp(38));
+            logoSize.rightMargin = dp(11);
+            header.addView(logo(), logoSize);
         }
-        TextView brand = text("WingFactor", 20, accent, true);
-        brand.setGravity(back != null ? Gravity.END | Gravity.CENTER_VERTICAL : Gravity.START | Gravity.CENTER_VERTICAL);
-        header.addView(brand, new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView heading = text(title, conversation ? 17 : 22, text, true);
+        heading.setMaxLines(2);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setMinHeight(dp(48));
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(header);
         status = text("", 14, accent, true);
         status.setPadding(dp(20), dp(5), dp(20), dp(5));
@@ -171,13 +205,17 @@ public final class MainActivity extends Activity {
         root.addView(status);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(conversation ? chatBackground : background);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         body = vertical();
-        body.setPadding(dp(20), dp(13), dp(20), dp(20));
+        body.setPadding(dp(conversation ? 12 : 16), dp(12), dp(conversation ? 12 : 16), dp(16));
+        body.setFocusableInTouchMode(true);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        addText(body, title, 28, text, true);
         setContentView(root);
+        body.requestFocus();
         root.requestApplyInsets();
+        return header;
     }
 
     void footer(View view) {
@@ -188,8 +226,11 @@ public final class MainActivity extends Activity {
         if (intent == null || !NativePush.OPEN.equals(intent.getAction())) return false;
         String binding = intent.getStringExtra(NativePush.BINDING);
         if (binding == null || !binding.equals(vault.get(NativePush.BINDING))) return false;
-        chat.restoreForNotification(intent.getStringExtra(NativePush.ROOM));
+        String room = intent.getStringExtra(NativePush.ROOM);
+        NativePush.visible(null);
+        chat.restoreForNotification(room);
         intent.setAction(null);
+        intent.setData(null);
         intent.removeExtra(NativePush.BINDING);
         intent.removeExtra(NativePush.ROOM);
         return true;
@@ -198,11 +239,11 @@ public final class MainActivity extends Activity {
     boolean foreground() { return foreground; }
     long generation() { return generation; }
 
-    <T> void task(Button control, String pending, Callable<T> work, Consumer<T> success) {
+    <T> void task(View control, String pending, Callable<T> work, Consumer<T> success) {
         task(control, pending, work, success, this::problem);
     }
 
-    <T> void task(Button control, String pending, Callable<T> work, Consumer<T> success, Consumer<Exception> failed) {
+    <T> void task(View control, String pending, Callable<T> work, Consumer<T> success, Consumer<Exception> failed) {
         long version = generation;
         if (control != null) control.setEnabled(false);
         if (!pending.isEmpty()) notice(pending);
@@ -494,12 +535,71 @@ public final class MainActivity extends Activity {
         button.setMinimumWidth(0);
         button.setPadding(dp(10), dp(8), dp(10), dp(8));
         button.setTextColor(primary ? onAccent : accent);
+        button.setElevation(0);
+        button.setStateListAnimator(null);
         int fill = primary ? accent : surface;
         int outline = primary ? 0 : border;
         button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x33378AFF), shape(fill, outline, 12), null));
+                android.content.res.ColorStateList.valueOf(0x2621634F), shape(fill, outline, 12), null));
         if (task != null) button.setOnClickListener(view -> task.run());
         return button;
+    }
+
+    ImageView logo() {
+        ImageView image = new ImageView(this);
+        image.setImageResource(R.drawable.ic_wingfactor);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
+    }
+
+    TextView avatar(String name) {
+        int end = name.isEmpty() ? 0 : name.offsetByCodePoints(0, 1);
+        TextView view = text(end == 0 ? "?" : name.substring(0, end).toUpperCase(java.util.Locale.ROOT),
+                17, accent, true);
+        view.setGravity(Gravity.CENTER);
+        view.setBackground(shape(selected, 0, 40));
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return view;
+    }
+
+    ImageButton icon(int drawable, String label, boolean primary, Runnable action) {
+        ImageButton button = new ImageButton(this);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setImageResource(drawable);
+        button.setImageTintList(android.content.res.ColorStateList.valueOf(primary ? onAccent : accent));
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(primary ? 0x33FFFFFF : 0x2621634F),
+                primary ? shape(accent, 0, 24) : null, shape(Color.WHITE, 0, 24)));
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    void bottomNav(boolean dashboard, Runnable chats, Runnable bookings) {
+        LinearLayout navigation = horizontal();
+        navigation.setBackgroundColor(surface);
+        navigation.setPadding(dp(12), dp(5), dp(12), dp(6));
+        navItem(navigation, "Chats", R.drawable.ui_chat, !dashboard, chats);
+        navItem(navigation, "Dashboard", R.drawable.ui_dashboard, dashboard, bookings);
+        footer(navigation);
+    }
+
+    private void navItem(LinearLayout parent, String label, int icon, boolean active, Runnable action) {
+        Button button = button(label, false, action);
+        var drawable = getDrawable(icon).mutate();
+        drawable.setTint(accent);
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, drawable, null, null);
+        button.setCompoundDrawablePadding(dp(2));
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x2621634F), shape(active ? selected : surface, 0, 17), null));
+        button.setSelected(active);
+        button.setTextSize(12);
+        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+        var params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMargins(dp(4), 0, dp(4), 0);
+        parent.addView(button, params);
     }
 
     Button action(LinearLayout parent, String label, boolean primary, Runnable task) {

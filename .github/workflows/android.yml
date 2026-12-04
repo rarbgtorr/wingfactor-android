@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    branches: [main]
+    branches: [main, testing]
   pull_request:
 permissions:
   contents: read
@@ -24,6 +24,14 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
+      - name: Configure Firebase for testing
+        if: github.ref == 'refs/heads/testing'
+        env:
+          FIREBASE_ANDROID_CONFIG: ${{ secrets.WINGFACTOR_FIREBASE_ANDROID_CONFIG }}
+        run: |
+          if [ -n "$FIREBASE_ANDROID_CONFIG" ]; then
+            printf '%s' "$FIREBASE_ANDROID_CONFIG" > app/google-services.json
+          fi
       - run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug bundleRelease
       - uses: actions/upload-artifact@v4
         with:

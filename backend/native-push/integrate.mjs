@@ -25,6 +25,20 @@ export function prepareCore(source) {
     await result(table('subscriptions').upsert({endpoint,subscription:registration,session_hash:a.sessionHash,created_at:clock()}));
     // Removing previous bindings also removes their queued jobs via the existing foreign key.
     await result(table('subscriptions').delete().neq('endpoint',endpoint).contains('subscription',{transport:'fcm',token:registration.token}));
+    await result(table('subscriptions').delete().eq('session_hash',a.sessionHash).neq('endpoint',endpoint)
+      .contains('subscription',{transport:'fcm',binding:registration.binding}));
+    return reply({ok:true});
+   }
+   if(path==='/native-push/test'&&method==='POST'){
+    check(nativePush,503,'Android notifications are being configured.');
+    await limit('native-push-test:'+a.sessionHash,5);
+    const registration=parseRegistration(await json(req));
+    check(registration,400,'Invalid Android push registration.');
+    const endpoint='fcm:'+hash(registration.token+':'+registration.binding);
+    const subscription=await one('subscriptions','endpoint',endpoint);
+    check(subscription?.session_hash===a.sessionHash,400,'Enable notifications on this device first.');
+    await put('push_jobs',[{endpoint,kind:'test',payload:{},next_at:clock(),expires_at:clock()+60000}]);
+    waitUntil(worker(config,true));
     return reply({ok:true});
    }
    if(path==='/push'&&method==='POST'){`);
