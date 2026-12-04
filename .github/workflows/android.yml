@@ -1,0 +1,29 @@
+name: Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test backend/test/*.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wingfactor-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

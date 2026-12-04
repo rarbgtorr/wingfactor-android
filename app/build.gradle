@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'net.wingfactor.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'net.wingfactor.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+
+        def firebaseConfig = file('google-services.json')
+        if (firebaseConfig.exists()) {
+            def config = new groovy.json.JsonSlurper().parse(firebaseConfig)
+            def client = config.client.find { it.client_info.android_client_info.package_name == applicationId }
+            if (!client) throw new GradleException("No Firebase Android client for " + applicationId)
+            resValue 'string', 'google_app_id', client.client_info.mobilesdk_app_id
+            resValue 'string', 'gcm_defaultSenderId', config.project_info.project_number
+            resValue 'string', 'project_id', config.project_info.project_id
+            resValue 'string', 'google_api_key', client.api_key[0].current_key
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+}
+
+dependencies {
+    implementation 'io.github.webrtc-sdk:android:150.7871.09'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.firebase:firebase-messaging:25.0.2'
+    testImplementation 'junit:junit:4.13.2'
+}
